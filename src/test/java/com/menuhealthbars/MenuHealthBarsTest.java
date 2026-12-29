@@ -187,6 +187,107 @@ public class MenuHealthBarsTest
         assertFalse(defaults.showHp());
         assertFalse(defaults.showPercent());
         assertFalse(defaults.stacksOnly());
+        assertFalse(defaults.pulseHighest());
+    }
+
+    private MenuEntry monster(int ratio, int id, Integer maximum)
+    {
+        MenuEntry entry = attack(ratio, 8);
+        when(entry.getNpc().getId()).thenReturn(id);
+        when(npcs.getHealth(id)).thenReturn(maximum);
+        return entry;
+    }
+
+    private BufferedImage latest(int slot)
+    {
+        ArgumentCaptor<BufferedImage> img = ArgumentCaptor.forClass(BufferedImage.class);
+        verify(icons, atLeastOnce()).updateChatIcon(eq(slot), img.capture());
+        return img.getValue();
+    }
+
+    private void checkPulse(int slot, boolean highlighted)
+    {
+        int rgb = latest(slot).getRGB(6, 4);
+        assertEquals(highlighted, ((rgb >> 8) & 255) > 100);
+    }
+
+    @Test
+    public void highestUsesHitpointsAndFollowsDamage()
+    {
+        when(config.pulseHighest()).thenReturn(true);
+        MenuEntry large = monster(23, 1, 205), small = monster(30, 2, 60);
+        open(large, small);
+        checkPulse(0, true);
+        checkPulse(1, false);
+        when(large.getNpc().getHealthRatio()).thenReturn(2);
+        plugin.onGameTick(new GameTick());
+        checkPulse(0, false);
+        checkPulse(1, true);
+        plugin.onNpcDespawned(new NpcDespawned(large.getNpc()));
+        checkPulse(1, false);
+    }
+
+    @Test
+    public void ignoresUnknownAndDeadAndDoesNotPulseASingleReading()
+    {
+        when(config.pulseHighest()).thenReturn(true);
+        open(monster(16, 1, 205), monster(30, 2, null), monster(-1, 3, 500), monster(0, 4, 200));
+        checkPulse(0, false);
+        checkPulse(1, false);
+        checkPulse(2, false);
+        checkPulse(3, false);
+    }
+
+    @Test
+    public void tiedLeadersPulseTogetherButEqualGroupStaysQuiet()
+    {
+        when(config.pulseHighest()).thenReturn(true);
+        open(monster(23, 1, 205), monster(23, 1, 205), monster(7, 1, 205));
+        checkPulse(0, true);
+        checkPulse(1, true);
+        checkPulse(2, false);
+        open(monster(30, 1, 205), monster(30, 1, 205));
+        checkPulse(0, false);
+        checkPulse(1, false);
+    }
+
+    @Test
+    public void pulseOnlyRepaintsTheLeaderAndStopsAtMenuClose()
+    {
+        when(config.pulseHighest()).thenReturn(true);
+        open(monster(23, 1, 205), monster(7, 1, 205));
+        int first = latest(0).getRGB(6, 4);
+        plugin.animate(700_000_000L);
+        assertNotEquals(first, latest(0).getRGB(6, 4));
+        verify(icons, times(1)).updateChatIcon(eq(1), any());
+        clearInvocations(icons);
+        when(client.isMenuOpen()).thenReturn(false);
+        plugin.animate(1_400_000_000L);
+        verifyNoInteractions(icons);
+    }
+
+    @Test
+    public void textOnlyModePulsesNumbersWithoutDrawingABar()
+    {
+        when(config.showBar()).thenReturn(false);
+        when(config.showPercent()).thenReturn(true);
+        when(config.pulseHighest()).thenReturn(true);
+        open(monster(15, 1, 205), monster(30, 2, 60));
+        BufferedImage leader = latest(0);
+        assertEquals(0, leader.getRGB(46, 4));
+        int green = 0;
+        for (int y = 0; y < leader.getHeight(); y++)
+        {
+            for (int x = 0; x < leader.getWidth(); x++)
+            {
+                int rgb = leader.getRGB(x, y);
+                if (((rgb >> 8) & 255) > ((rgb >> 16) & 255) + 60)
+                {
+                    green++;
+                }
+            }
+        }
+        assertTrue(green > 0);
     }
 
     @Test

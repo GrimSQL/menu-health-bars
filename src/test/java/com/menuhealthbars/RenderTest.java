@@ -44,13 +44,18 @@ public class RenderTest
         assertTrue(dir.isDirectory() || dir.mkdirs());
         for (int mode = 1; mode < 8; mode++)
         {
-            BufferedImage image = menu((mode & 1) != 0, (mode & 2) != 0, (mode & 4) != 0);
+            BufferedImage image = menu((mode & 1) != 0, (mode & 2) != 0, (mode & 4) != 0, -1);
             ImageIO.write(image, "png", new File(dir, "menu-" + mode + ".png"));
+        }
+        for (int i = 0; i < 28; i++)
+        {
+            int shade = MenuHealthBarsPlugin.shade(i * 50_000_000L);
+            ImageIO.write(menu(true, false, false, shade), "png", new File(dir, String.format("pulse-%02d.png", i)));
         }
     }
 
     // Synthetic menu for comparing the actual sprites at native row spacing.
-    private static BufferedImage menu(boolean bar, boolean hp, boolean percent)
+    private static BufferedImage menu(boolean bar, boolean hp, boolean percent, int pulse)
     {
         int[] values = {23, 10, 28, 2, 17, 7};
         BufferedImage image = new BufferedImage(364, 19 + 15 * (values.length + 3) + 3, BufferedImage.TYPE_INT_RGB);
@@ -72,7 +77,7 @@ public class RenderTest
                 x = line(g, "Greater Nechryael ", x, y, Color.YELLOW);
                 x = line(g, "(level-200)", x, y, Color.RED);
                 String label = BarImage.label(value, 30, hp ? 205 : null, percent);
-                BufferedImage sprite = BarImage.draw(value, 30, bar, label, hp && percent);
+                BufferedImage sprite = BarImage.draw(value, 30, bar, label, hp && percent, value == 28 ? pulse : -1);
                 assertTrue(x + sprite.getWidth() < image.getWidth() - 2);
                 g.drawImage(sprite, x, y - sprite.getHeight(), null);
                 y += 15;

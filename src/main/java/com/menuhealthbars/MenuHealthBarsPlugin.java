@@ -14,6 +14,7 @@ import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.NpcDespawned;
@@ -44,6 +45,9 @@ public class MenuHealthBarsPlugin extends Plugin
     // RuneLite owns icon IDs for the session. Reuse slots across menus and plugin toggles.
     private final List<Integer> slots = new ArrayList<>();
     private final List<Row> rows = new ArrayList<>();
+    private long openedAt;
+    private int pulse;
+    private boolean pulsing;
 
     @Provides
     MenuHealthBarsConfig provideConfig(ConfigManager manager)
@@ -55,12 +59,16 @@ public class MenuHealthBarsPlugin extends Plugin
     protected void shutDown()
     {
         rows.clear();
+        pulsing = false;
     }
 
     @Subscribe(priority = -1)
     public void onMenuOpened(MenuOpened event)
     {
         rows.clear();
+        pulsing = false;
+        pulse = 10;
+        openedAt = System.nanoTime();
         if (!config.showBar() && !config.showHp() && !config.showPercent())
         {
             return;
@@ -103,10 +111,10 @@ public class MenuHealthBarsPlugin extends Plugin
             {
                 continue;
             }
-            row.refresh();
             rows.add(row);
             entry.setTarget(entry.getTarget() + "<img=" + index + ">");
         }
+        refreshRows();
     }
 
     @Subscribe
@@ -115,18 +123,74 @@ public class MenuHealthBarsPlugin extends Plugin
         if (!client.isMenuOpen())
         {
             rows.clear();
+            pulsing = false;
             return;
         }
+        refreshRows();
+    }
+
+    private void refreshRows()
+    {
+        int highest = 0;
+        int lowest = Integer.MAX_VALUE;
         for (Row row : rows)
         {
-            row.refresh();
+            row.readHealth();
+            if (row.estimate > 0)
+            {
+                highest = Math.max(highest, row.estimate);
+                lowest = Math.min(lowest, row.estimate);
+            }
+        }
+        pulsing = highest > lowest;
+        for (Row row : rows)
+        {
+            row.leader = pulsing && row.estimate == highest;
+            row.paint(row.leader ? pulse : -1);
+        }
+    }
+
+    @Subscribe
+    public void onClientTick(ClientTick event)
+    {
+        if (pulsing)
+        {
+            animate(System.nanoTime() - openedAt);
+        }
+    }
+
+    // A slow cosine wave with discrete shades limits native sprite conversions.
+    static int shade(long elapsed)
+    {
+        return (int) Math.round(5 + 5 * Math.cos(elapsed * (2 * Math.PI / 1_400_000_000L)));
+    }
+
+    void animate(long elapsed)
+    {
+        if (!client.isMenuOpen())
+        {
+            rows.clear();
+            pulsing = false;
+            return;
+        }
+        int next = shade(elapsed);
+        if (pulse != next)
+        {
+            pulse = next;
+            for (Row row : rows)
+            {
+                if (row.leader)
+                {
+                    row.paint(pulse);
+                }
+            }
         }
     }
 
     @Subscribe
     public void onNpcDespawned(NpcDespawned event)
     {
-        rows.removeIf(row ->
+        boolean removed = rows.removeIf(row ->
         {
             if (row.npc != event.getNpc())
             {
@@ -135,6 +199,10 @@ public class MenuHealthBarsPlugin extends Plugin
             icons.updateChatIcon(row.slot, BarImage.blank(row.both));
             return true;
         });
+        if (removed && client.isMenuOpen())
+        {
+            refreshRows();
+        }
     }
 
     private final class Row
@@ -145,6 +213,11 @@ public class MenuHealthBarsPlugin extends Plugin
         private final boolean hp = config.showHp();
         private final boolean percent = config.showPercent();
         private final boolean both = hp && percent;
+        private final boolean compare = config.pulseHighest();
+        private boolean leader;
+        private int estimate;
+        private Integer maximum;
+        private int paintedShade = Integer.MIN_VALUE;
         private int lastRatio = Integer.MIN_VALUE;
         private int lastScale;
         private int lastId;
@@ -155,7 +228,7 @@ public class MenuHealthBarsPlugin extends Plugin
             this.slot = slot;
         }
 
-        private void refresh()
+        private void readHealth()
         {
             int scale = npc.getHealthScale();
             int ratio = npc.isDead() ? 0 : npc.getHealthRatio();
@@ -167,15 +240,27 @@ public class MenuHealthBarsPlugin extends Plugin
             lastRatio = ratio;
             lastScale = scale;
             lastId = id;
+            paintedShade = Integer.MIN_VALUE;
+            maximum = (hp || compare) ? npcs.getHealth(id) : null;
+            estimate = compare && maximum != null && maximum > 0 && scale > 1 && ratio > 0 && ratio <= scale
+                ? BarImage.estimate(ratio, scale, maximum) : 0;
+        }
+
+        private void paint(int shade)
+        {
+            if (paintedShade == shade)
+            {
+                return;
+            }
+            paintedShade = shade;
             // Reserve the same width when health is unknown. A later hit can reveal it.
-            if (scale <= 0 || ratio < 0 || ratio > scale)
+            if (lastScale <= 0 || lastRatio < 0 || lastRatio > lastScale)
             {
                 icons.updateChatIcon(slot, BarImage.blank(both));
                 return;
             }
-            Integer max = hp ? npcs.getHealth(id) : null;
-            String label = BarImage.label(ratio, scale, max, percent);
-            icons.updateChatIcon(slot, BarImage.draw(ratio, scale, bar, label, both));
+            String label = BarImage.label(lastRatio, lastScale, hp ? maximum : null, percent);
+            icons.updateChatIcon(slot, BarImage.draw(lastRatio, lastScale, bar, label, both, shade));
         }
     }
 }

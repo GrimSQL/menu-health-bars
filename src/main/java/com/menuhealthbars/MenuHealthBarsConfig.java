@@ -34,4 +34,11 @@ public interface MenuHealthBarsConfig extends Config
     {
         return false;
     }
+
+    @ConfigItem(keyName = "pulseHighest", name = "Pulse highest HP", position = 4,
+        description = "Pulse green on the highest estimated HP in the menu when at least two known values differ")
+    default boolean pulseHighest()
+    {
+        return false;
+    }
 }

@@ -53,8 +53,14 @@ final class BarImage
 
     static BufferedImage draw(int ratio, int scale, boolean bar, String label, boolean both)
     {
+        return draw(ratio, scale, bar, label, both, -1);
+    }
+
+    static BufferedImage draw(int ratio, int scale, boolean bar, String label, boolean both, int pulse)
+    {
         BufferedImage image = blank(both);
         int width = image.getWidth() - GAP;
+        Color accent = pulse < 0 ? null : new Color(40 + pulse * 8, 175 + pulse * 8, 54 + pulse * 9);
         Graphics2D g = image.createGraphics();
         try
         {
@@ -67,11 +73,11 @@ final class BarImage
                 {
                     filled = Math.max(1, Math.min(width - 3, filled));
                 }
-                g.setColor(BORDER);
+                g.setColor(accent == null ? BORDER : accent);
                 g.fillRect(GAP, top, width, h);
                 g.setColor(RED);
                 g.fillRect(GAP + 1, top + 1, width - 2, h - 2);
-                g.setColor(GREEN);
+                g.setColor(accent == null ? GREEN : new Color(20 + pulse * 4, 195 + pulse * 6, 40 + pulse * 5));
                 g.fillRect(GAP + 1, top + 1, filled, h - 2);
             }
             if (!label.isEmpty())
@@ -87,7 +93,7 @@ final class BarImage
                 g.drawString(label, x + 1, y + 1);
                 g.drawString(label, x - 1, y);
                 g.drawString(label, x, y - 1);
-                g.setColor(Color.WHITE);
+                g.setColor(!bar && accent != null ? accent : Color.WHITE);
                 g.drawString(label, x, y);
             }
         }
