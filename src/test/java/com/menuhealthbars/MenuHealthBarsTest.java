@@ -1,0 +1,202 @@
+package com.menuhealthbars;
+
+import java.awt.image.BufferedImage;
+import net.runelite.api.Client;
+import net.runelite.api.MenuAction;
+import net.runelite.api.MenuEntry;
+import net.runelite.api.NPC;
+import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.MenuOpened;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.client.game.ChatIconManager;
+import net.runelite.client.game.NPCManager;
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+public class MenuHealthBarsTest
+{
+    private static final String TARGET = "<col=ffff00>Greater Nechryael<col=ff0000> (level-200)";
+    @Mock Client client;
+    @Mock ChatIconManager icons;
+    @Mock NPCManager npcs;
+    @Mock MenuHealthBarsConfig config;
+    @InjectMocks MenuHealthBarsPlugin plugin;
+
+    @Before
+    public void setup()
+    {
+        MockitoAnnotations.openMocks(this);
+        when(config.showBar()).thenReturn(true);
+        when(client.isMenuOpen()).thenReturn(true);
+        when(icons.reserveChatIcon()).thenReturn(0, 1, 2, 3);
+        when(icons.chatIconIndex(anyInt())).thenAnswer(i -> 100 + (int) i.getArgument(0));
+    }
+
+    private MenuEntry attack(int ratio, int x)
+    {
+        NPC npc = mock(NPC.class);
+        when(npc.getHealthScale()).thenReturn(30);
+        when(npc.getHealthRatio()).thenReturn(ratio);
+        when(npc.getWorldLocation()).thenReturn(new WorldPoint(x, 101, 0));
+        MenuEntry entry = mock(MenuEntry.class);
+        when(entry.getNpc()).thenReturn(npc);
+        when(entry.getType()).thenReturn(MenuAction.NPC_SECOND_OPTION);
+        when(entry.getOption()).thenReturn("<col=ffffff>Attack</col>");
+        when(entry.getTarget()).thenReturn(TARGET);
+        return entry;
+    }
+
+    private void open(MenuEntry... entries)
+    {
+        MenuOpened event = new MenuOpened();
+        event.setMenuEntries(entries);
+        plugin.onMenuOpened(event);
+        assertArrayEquals(entries, event.getMenuEntries());
+    }
+
+    @Test
+    public void independentSpritesForIdenticalNames()
+    {
+        MenuEntry a = attack(6, 8), b = attack(25, 8);
+        open(a, b);
+        verify(a).setTarget(TARGET + "<img=100>");
+        verify(b).setTarget(TARGET + "<img=101>");
+        ArgumentCaptor<BufferedImage> img = ArgumentCaptor.forClass(BufferedImage.class);
+        verify(icons).updateChatIcon(eq(0), img.capture());
+        verify(icons).updateChatIcon(eq(1), img.capture());
+        assertNotEquals(img.getAllValues().get(0).getRGB(28, 4), img.getValue().getRGB(28, 4));
+        verifyNoInteractions(npcs);
+    }
+
+    @Test
+    public void ignoresNonAttackRowsAndMissingActors()
+    {
+        MenuEntry examine = attack(7, 8), talk = attack(9, 8), player = attack(12, 8);
+        when(examine.getType()).thenReturn(MenuAction.EXAMINE_NPC);
+        when(talk.getOption()).thenReturn("Talk-to");
+        when(player.getType()).thenReturn(MenuAction.PLAYER_SECOND_OPTION);
+        MenuEntry missing = attack(7, 8);
+        when(missing.getNpc()).thenReturn(null);
+        open(examine, talk, player, missing);
+        verifyNoInteractions(icons);
+    }
+
+    @Test
+    public void unknownHealthIsTransparentAndCanRecoverInPlace()
+    {
+        MenuEntry entry = attack(-1, 8);
+        open(entry);
+        NPC npc = entry.getNpc();
+        when(npc.getHealthRatio()).thenReturn(15, -1, -1, 15);
+        for (int i = 0; i < 4; i++)
+        {
+            plugin.onGameTick(new GameTick());
+        }
+        ArgumentCaptor<BufferedImage> img = ArgumentCaptor.forClass(BufferedImage.class);
+        verify(icons, times(4)).updateChatIcon(eq(0), img.capture());
+        for (int i = 0; i < 4; i++)
+        {
+            assertEquals(i % 2 == 0, img.getAllValues().get(i).getRGB(28, 4) == 0);
+        }
+    }
+
+    @Test
+    public void hpOnlyClearsWhenTransformedNpcHasNoMax()
+    {
+        when(config.showBar()).thenReturn(false);
+        when(config.showHp()).thenReturn(true);
+        MenuEntry entry = attack(15, 8);
+        when(entry.getNpc().getId()).thenReturn(10, 11);
+        when(npcs.getHealth(10)).thenReturn(205);
+        when(npcs.getHealth(11)).thenReturn(null);
+        open(entry);
+        plugin.onGameTick(new GameTick());
+        ArgumentCaptor<BufferedImage> img = ArgumentCaptor.forClass(BufferedImage.class);
+        verify(icons, times(2)).updateChatIcon(eq(0), img.capture());
+        BufferedImage last = img.getValue();
+        for (int x = 0; x < last.getWidth(); x++)
+        {
+            for (int y = 0; y < last.getHeight(); y++)
+            {
+                assertEquals(0, last.getRGB(x, y));
+            }
+        }
+    }
+
+    @Test
+    public void stacksUseDistinctActorsOnTheSameTile()
+    {
+        when(config.stacksOnly()).thenReturn(true);
+        MenuEntry a = attack(5, 1), b = attack(27, 2), c = attack(3, 1);
+        open(a, b, b, c);
+        verify(b, never()).setTarget(anyString());
+        verify(a).setTarget(anyString());
+        verify(c).setTarget(anyString());
+    }
+
+    @Test
+    public void refreshesWhileOpenThenReusesSlot()
+    {
+        MenuEntry a = attack(18, 8);
+        open(a);
+        when(a.getNpc().getHealthRatio()).thenReturn(5);
+        plugin.onGameTick(new GameTick());
+        verify(icons, times(2)).updateChatIcon(eq(0), any());
+        when(client.isMenuOpen()).thenReturn(false);
+        plugin.onGameTick(new GameTick());
+        when(client.isMenuOpen()).thenReturn(true);
+        when(a.getNpc().getHealthRatio()).thenReturn(1);
+        plugin.onGameTick(new GameTick());
+        verify(icons, times(2)).updateChatIcon(eq(0), any());
+        open(attack(20, 1));
+        verify(icons).reserveChatIcon();
+    }
+
+    @Test
+    public void despawnClearsTheOldSprite()
+    {
+        MenuEntry a = attack(18, 8);
+        open(a);
+        plugin.onNpcDespawned(new NpcDespawned(a.getNpc()));
+        ArgumentCaptor<BufferedImage> img = ArgumentCaptor.forClass(BufferedImage.class);
+        verify(icons, times(2)).updateChatIcon(eq(0), img.capture());
+        assertEquals(0, img.getValue().getRGB(28, 4));
+    }
+
+    @Test
+    public void allOffLeavesMenuAlone()
+    {
+        when(config.showBar()).thenReturn(false);
+        open(attack(4, 8));
+        verifyNoInteractions(icons);
+    }
+
+    @Test
+    public void defaultsToBarOnly()
+    {
+        MenuHealthBarsConfig defaults = new MenuHealthBarsConfig() {};
+        assertTrue(defaults.showBar());
+        assertFalse(defaults.showHp());
+        assertFalse(defaults.showPercent());
+        assertFalse(defaults.stacksOnly());
+    }
+
+    @Test
+    public void valuesAreIndependent()
+    {
+        assertEquals("", BarImage.label(23, 30, null, false));
+        assertEquals("77%", BarImage.label(23, 30, null, true));
+        assertEquals("159", BarImage.label(23, 30, 205, false));
+        assertEquals("159  77%", BarImage.label(23, 30, 205, true));
+        assertEquals("0  0%", BarImage.label(0, 30, 205, true));
+        assertEquals("205  100%", BarImage.label(30, 30, 205, true));
+    }
+}
