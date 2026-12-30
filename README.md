@@ -12,7 +12,7 @@ Turn on **Pulse highest HP** to highlight the largest estimated number of hitpoi
 
 ![The third Attack row pulses green while the other five stay still](docs/pulse.gif)
 
-The highlight follows changes while the menu is open. Tied leaders pulse together. If all comparable values are equal, or fewer than two are available, nothing pulses. NPCs with unknown HP or missing maximum HP are excluded from the comparison.
+The highlight follows changes while the menu is open. Tied leaders pulse together. If all comparable values are equal, or fewer than two are available, nothing pulses. The comparison uses the health shown in the menu, including remembered and assumed values. NPCs with a blank bar or no known maximum HP are excluded.
 
 ## Options
 
@@ -23,12 +23,20 @@ The highlight follows changes while the menu is open. Tied leaders pulse togethe
 | Show estimated HP | Off | Adds estimated hitpoints if RuneLite knows the NPC's maximum health. |
 | Stacks only | Off | Requires two or more different NPCs with Attack options on the same tile in the menu when opened. |
 | Pulse highest HP | Off | Pulse the leading bar in green, or its numbers in text-only mode. |
+| Remember last HP | On | Keep the last reading for that NPC when its health bar fades. |
+| Assume full HP | Off | Show 100% when neither a live nor a remembered reading is available. |
 
 The three display options work independently. Reopen the menu after changing a setting. Other plugins that colour the menu still apply their changes. Disable Monster Menu HP if you want the original text colours.
 
 ![Menu with both estimated HP and percentage enabled](docs/numbers.png)
 
-The bar updates on game ticks while the menu stays open. It stays blank while the game provides no health reading. The server reports health in steps, so hitpoints are estimates and may differ from the percentage multiplied by maximum HP. The previews use synthetic NPCs and the plugin's actual bar renderer.
+## When the game stops showing HP
+
+Live readings always take priority. **Remember last HP** keeps the last reading in memory for the individual NPC, including damage seen while the menu was closed. It can go stale if the monster heals. Death, despawn or a world hop clears the reading. A respawn starts fresh even if the game reuses the same NPC index.
+
+By default, an NPC with no reading has a blank space. Turn on **Assume full HP** to show a full green bar instead. This can make a monster that was injured before you arrived look healthy and cause it to pulse. The next live reading replaces the assumption. Assumed values are never saved. Turn both options off to show live readings only.
+
+The bar updates on game ticks while the menu stays open. The server reports health in steps, so hitpoints are estimates and may differ from the percentage multiplied by maximum HP. The previews use synthetic NPCs and the plugin's actual bar renderer.
 
 ## Local development
 

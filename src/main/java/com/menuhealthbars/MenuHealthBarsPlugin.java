@@ -10,14 +10,20 @@ import java.util.Map;
 import java.util.Set;
 import javax.inject.Inject;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.ClientTick;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.MenuOpened;
+import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ChatIconManager;
@@ -45,6 +51,7 @@ public class MenuHealthBarsPlugin extends Plugin
     // RuneLite owns icon IDs for the session. Reuse slots across menus and plugin toggles.
     private final List<Integer> slots = new ArrayList<>();
     private final List<Row> rows = new ArrayList<>();
+    private final HealthHistory history = new HealthHistory();
     private long openedAt;
     private int pulse;
     private boolean pulsing;
@@ -58,8 +65,44 @@ public class MenuHealthBarsPlugin extends Plugin
     @Override
     protected void shutDown()
     {
+        reset();
+    }
+
+    private void reset()
+    {
+        history.clear();
         rows.clear();
         pulsing = false;
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event)
+    {
+        if (event.getGameState() != GameState.LOGGED_IN && event.getGameState() != GameState.LOADING)
+        {
+            reset();
+        }
+    }
+
+    @Subscribe
+    public void onActorDeath(ActorDeath event)
+    {
+        if (event.getActor() instanceof NPC)
+        {
+            history.forget((NPC) event.getActor());
+        }
+    }
+
+    @Subscribe
+    public void onNpcSpawned(NpcSpawned event)
+    {
+        history.forget(event.getNpc());
+    }
+
+    @Subscribe
+    public void onNpcChanged(NpcChanged event)
+    {
+        history.forget(event.getNpc());
     }
 
     @Subscribe(priority = -1)
@@ -120,6 +163,25 @@ public class MenuHealthBarsPlugin extends Plugin
     @Subscribe
     public void onGameTick(GameTick tick)
     {
+        if (config.rememberHp())
+        {
+            WorldView view = client.getTopLevelWorldView();
+            if (view != null)
+            {
+                for (NPC npc : view.npcs())
+                {
+                    int ratio = npc.getHealthRatio();
+                    if (ratio >= 0)
+                    {
+                        history.observe(npc, npc.getId(), ratio, npc.getHealthScale());
+                    }
+                }
+            }
+        }
+        else
+        {
+            history.clear();
+        }
         if (!client.isMenuOpen())
         {
             rows.clear();
@@ -190,6 +252,7 @@ public class MenuHealthBarsPlugin extends Plugin
     @Subscribe
     public void onNpcDespawned(NpcDespawned event)
     {
+        history.forget(event.getNpc());
         boolean removed = rows.removeIf(row ->
         {
             if (row.npc != event.getNpc())
@@ -214,6 +277,7 @@ public class MenuHealthBarsPlugin extends Plugin
         private final boolean percent = config.showPercent();
         private final boolean both = hp && percent;
         private final boolean compare = config.pulseHighest();
+        private final boolean assumeFull = config.assumeFull();
         private boolean leader;
         private int estimate;
         private Integer maximum;
@@ -231,8 +295,27 @@ public class MenuHealthBarsPlugin extends Plugin
         private void readHealth()
         {
             int scale = npc.getHealthScale();
-            int ratio = npc.isDead() ? 0 : npc.getHealthRatio();
+            int ratio = npc.getHealthRatio();
             int id = npc.getId();
+            if (config.rememberHp())
+            {
+                HealthHistory.Reading reading = history.observe(npc, id, ratio, scale);
+                if (reading != null)
+                {
+                    ratio = reading.ratio;
+                    scale = reading.scale;
+                }
+            }
+            if (npc.isDead() || ratio == 0)
+            {
+                ratio = 0;
+                scale = 100;
+            }
+            else if (assumeFull && (scale <= 0 || ratio < 0 || ratio > scale))
+            {
+                ratio = 100;
+                scale = 100;
+            }
             if (lastRatio == ratio && lastScale == scale && lastId == id)
             {
                 return;

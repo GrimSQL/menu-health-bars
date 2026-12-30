@@ -1,14 +1,21 @@
 package com.menuhealthbars;
 
 import java.awt.image.BufferedImage;
+import java.util.Collections;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.client.game.ChatIconManager;
 import net.runelite.client.game.NPCManager;
 import org.junit.Before;
@@ -90,7 +97,7 @@ public class MenuHealthBarsTest
     }
 
     @Test
-    public void unknownHealthIsTransparentAndCanRecoverInPlace()
+    public void withoutFallbacksUnknownHealthIsTransparentAndCanRecoverInPlace()
     {
         MenuEntry entry = attack(-1, 8);
         open(entry);
@@ -188,6 +195,140 @@ public class MenuHealthBarsTest
         assertFalse(defaults.showPercent());
         assertFalse(defaults.stacksOnly());
         assertFalse(defaults.pulseHighest());
+        assertTrue(defaults.rememberHp());
+        assertFalse(defaults.assumeFull());
+    }
+
+    @Test
+    public void lastReadingWinsOverAssumptionEvenAfterReopening()
+    {
+        when(config.rememberHp()).thenReturn(true);
+        when(config.assumeFull()).thenReturn(true);
+        MenuEntry entry = attack(8, 1);
+        open(entry);
+        int red = latest(0).getRGB(40, 4);
+        when(entry.getNpc().getHealthRatio()).thenReturn(-1);
+        when(entry.getNpc().getHealthScale()).thenReturn(-1);
+        open(entry);
+        assertNotEquals(0, red);
+        assertEquals(red, latest(0).getRGB(40, 4));
+        assertNotEquals(red, latest(0).getRGB(8, 4));
+    }
+
+    @Test
+    public void assumedHpParticipatesInPulseUntilLiveReadingArrives()
+    {
+        when(config.assumeFull()).thenReturn(true);
+        when(config.pulseHighest()).thenReturn(true);
+        MenuEntry unknown = monster(-1, 1, 250);
+        when(unknown.getNpc().getHealthScale()).thenReturn(-1);
+        open(unknown, monster(15, 1, 250));
+        checkPulse(0, true);
+        assertEquals(latest(0).getRGB(8, 4), latest(0).getRGB(57, 4));
+        when(unknown.getNpc().getHealthScale()).thenReturn(30);
+        when(unknown.getNpc().getHealthRatio()).thenReturn(3);
+        plugin.onGameTick(new GameTick());
+        checkPulse(0, false);
+        checkPulse(1, true);
+        assertNotEquals(latest(0).getRGB(8, 4), latest(0).getRGB(57, 4));
+    }
+
+    @Test
+    public void assumedFullUsesMaximumAndPercentageWithoutTheBar()
+    {
+        when(config.assumeFull()).thenReturn(true);
+        when(config.showHp()).thenReturn(true);
+        when(config.showPercent()).thenReturn(true);
+        when(config.showBar()).thenReturn(false);
+        open(monster(-1, 1, 250), monster(30, 1, 250));
+        BufferedImage real = latest(1), assumed = latest(0);
+        assertArrayEquals(real.getRGB(0, 0, 82, 12, null, 0, 82), assumed.getRGB(0, 0, 82, 12, null, 0, 82));
+    }
+
+    @Test
+    public void deadNpcDoesNotBecomeFullAndRespawnStartsFresh()
+    {
+        when(config.rememberHp()).thenReturn(true);
+        when(config.assumeFull()).thenReturn(true);
+        MenuEntry entry = attack(8, 1);
+        NPC npc = entry.getNpc();
+        open(entry);
+        when(npc.isDead()).thenReturn(true);
+        when(npc.getHealthRatio()).thenReturn(-1);
+        when(npc.getHealthScale()).thenReturn(-1);
+        plugin.onGameTick(new GameTick());
+        assertEquals(0xffb22a20, latest(0).getRGB(8, 4));
+        plugin.onNpcDespawned(new NpcDespawned(npc));
+        when(npc.isDead()).thenReturn(false);
+        plugin.onNpcSpawned(new NpcSpawned(npc));
+        open(entry);
+        assertEquals(0xff15bb26, latest(0).getRGB(57, 4));
+    }
+
+    @Test
+    public void deathClearsHistoryEvenWithoutAMenuOrDespawn()
+    {
+        when(config.rememberHp()).thenReturn(true);
+        MenuEntry entry = attack(12, 1);
+        open(entry);
+        when(client.isMenuOpen()).thenReturn(false);
+        plugin.onGameTick(new GameTick());
+        plugin.onActorDeath(new ActorDeath(entry.getNpc()));
+        when(entry.getNpc().getHealthRatio()).thenReturn(-1);
+        when(client.isMenuOpen()).thenReturn(true);
+        open(entry);
+        assertEquals(0, latest(0).getRGB(8, 4));
+    }
+
+    @Test
+    public void assumedHpIsNeverStoredAsAnObservation()
+    {
+        when(config.rememberHp()).thenReturn(true);
+        when(config.assumeFull()).thenReturn(true);
+        MenuEntry entry = attack(-1, 1);
+        open(entry);
+        assertEquals(0xff15bb26, latest(0).getRGB(57, 4));
+        when(config.assumeFull()).thenReturn(false);
+        open(entry);
+        assertEquals(0, latest(0).getRGB(8, 4));
+    }
+
+    @Test
+    public void sameIndexCannotTransferHealthAndHopClearsMemory()
+    {
+        when(config.rememberHp()).thenReturn(true);
+        MenuEntry a = attack(15, 1), b = attack(-1, 1);
+        assertEquals(a.getNpc().getIndex(), b.getNpc().getIndex());
+        open(a);
+        when(a.getNpc().getHealthRatio()).thenReturn(-1);
+        open(a, b);
+        assertNotEquals(0, latest(0).getRGB(8, 4));
+        assertEquals(0, latest(1).getRGB(8, 4));
+        GameStateChanged hop = new GameStateChanged();
+        hop.setGameState(GameState.HOPPING);
+        plugin.onGameStateChanged(hop);
+        open(a);
+        assertEquals(0, latest(0).getRGB(8, 4));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void readsDamageWhileMenuClosed()
+    {
+        when(config.rememberHp()).thenReturn(true);
+        when(client.isMenuOpen()).thenReturn(false);
+        MenuEntry a = attack(6, 8);
+        WorldView view = mock(WorldView.class);
+        IndexedObjectSet<NPC> actors = mock(IndexedObjectSet.class);
+        when(client.getTopLevelWorldView()).thenReturn(view);
+        doReturn(actors).when(view).npcs();
+        NPC npc = a.getNpc();
+        when(actors.iterator()).thenAnswer(call -> Collections.singleton(npc).iterator());
+        plugin.onGameTick(new GameTick());
+        verifyNoInteractions(icons);
+        when(a.getNpc().getHealthRatio()).thenReturn(-1);
+        open(a);
+        assertEquals(0xffb22a20, latest(0).getRGB(40, 4));
     }
 
     private MenuEntry monster(int ratio, int id, Integer maximum)

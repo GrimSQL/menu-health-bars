@@ -36,8 +36,26 @@ public interface MenuHealthBarsConfig extends Config
     }
 
     @ConfigItem(keyName = "pulseHighest", name = "Pulse highest HP", position = 4,
-        description = "Pulse green on the highest estimated HP in the menu when at least two known values differ")
+        description = "Pulse green on the highest estimated HP in the menu when at least two values differ")
     default boolean pulseHighest()
+    {
+        return false;
+    }
+
+    @ConfigItem(keyName = "rememberHp", name = "Remember last HP", position = 5,
+        description = "Keep the last HP after its bar fades.<br>"
+            + "Healing can make it inaccurate.<br>"
+            + "Respawns start fresh.")
+    default boolean rememberHp()
+    {
+        return true;
+    }
+
+    @ConfigItem(keyName = "assumeFull", name = "Assume full HP", position = 6,
+        description = "If HP is unknown, assume 100%.<br>"
+            + "The NPC may already be injured.<br>"
+            + "Pulse highest HP uses this estimate.")
+    default boolean assumeFull()
     {
         return false;
     }
