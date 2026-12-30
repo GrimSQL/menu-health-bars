@@ -42,7 +42,21 @@ public interface MenuHealthBarsConfig extends Config
         return false;
     }
 
-    @ConfigItem(keyName = "rememberHp", name = "Remember last HP", position = 5,
+    @ConfigItem(keyName = "fadeLower", name = "Fade lower HP", position = 5,
+        description = "Keep the highest known HP bright and dim all other Attack rows, including unknown HP")
+    default boolean fadeLower()
+    {
+        return false;
+    }
+
+    @ConfigItem(keyName = "hideCombatLevel", name = "Hide combat level", position = 6,
+        description = "Remove the combat level from NPC Attack rows to make the menu narrower")
+    default boolean hideCombatLevel()
+    {
+        return false;
+    }
+
+    @ConfigItem(keyName = "rememberHp", name = "Remember last HP", position = 7,
         description = "Keep the last HP after its bar fades.<br>"
             + "Healing can make it inaccurate.<br>"
             + "Respawns start fresh.")
@@ -51,10 +65,10 @@ public interface MenuHealthBarsConfig extends Config
         return true;
     }
 
-    @ConfigItem(keyName = "assumeFull", name = "Assume full HP", position = 6,
+    @ConfigItem(keyName = "assumeFull", name = "Assume full HP", position = 8,
         description = "If HP is unknown, assume 100%.<br>"
             + "The NPC may already be injured.<br>"
-            + "Pulse highest HP uses this estimate.")
+            + "Pulse and fade use this estimate.")
     default boolean assumeFull()
     {
         return false;

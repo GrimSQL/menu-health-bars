@@ -2,17 +2,21 @@
 
 Right-click a stack of Greater Nechryaels and each **Attack** row has its own health bar. You can pick a monster with plenty of HP left before casting another barrage or using a crystal halberd special attack.
 
-The bars sit after the NPC's name and level. The menu keeps its original text colours, order and click actions. Nothing is drawn above the monsters.
+By default, the bars sit after the NPC's name and level and the menu keeps its original text colours. The plugin preserves the order and click actions. Nothing is drawn above the monsters.
 
 ![Default menu with six Greater Nechryaels at different health levels](docs/default.png)
 
 ## Finding the highest HP
 
-Turn on **Pulse highest HP** to highlight the largest estimated number of hitpoints remaining in the menu. A Greater Nechryael with 159 HP left ranks above a Death spawn with 60 HP left, even if the spawn is at full health.
+Turn on **Fade lower HP** to keep the highest HP row bright. The other Attack rows dim, including the action, name, bar and numbers. Enable **Hide combat level** to put the bar directly after the name.
+
+![Six Attack rows without levels. The third has the most HP and stays bright.](docs/compact.png)
+
+**Pulse highest HP** adds a green pulse. You can use it alone or with fading. Both options compare estimated hitpoints remaining. A Greater Nechryael with 159 HP left ranks above a Death spawn with 60 HP left, even if the spawn is at full health.
 
 ![The third Attack row pulses green while the other five stay still](docs/pulse.gif)
 
-The highlight follows changes while the menu is open. Tied leaders pulse together. If all comparable values are equal, or fewer than two are available, nothing pulses. The comparison uses the health shown in the menu, including remembered and assumed values. NPCs with a blank bar or no known maximum HP are excluded.
+The comparison updates while the menu is open and includes remembered and assumed values. Tied leaders stay bright together. If no living NPC has a usable estimate, nothing fades. Otherwise, rows with unknown HP also dim. Pulsing requires at least two different positive estimates.
 
 ## Options
 
@@ -21,12 +25,14 @@ The highlight follows changes while the menu is open. Tied leaders pulse togethe
 | Show health bar | On | Green shows remaining health. Red shows the missing portion. |
 | Show percentage | Off | Adds the percentage represented by the in-game bar. |
 | Show estimated HP | Off | Adds estimated hitpoints if RuneLite knows the NPC's maximum health. |
-| Stacks only | Off | Requires two or more different NPCs with Attack options on the same tile in the menu when opened. |
+| Stacks only | Off | Limit HP displays, pulsing and fading to NPCs sharing a tile with another attackable NPC in the menu. |
 | Pulse highest HP | Off | Pulse the leading bar in green, or its numbers in text-only mode. |
+| Fade lower HP | Off | Dim every other Attack row, even when bars and numbers are off. |
+| Hide combat level | Off | Remove the level from all NPC Attack rows, including single NPCs. |
 | Remember last HP | On | Keep the last reading for that NPC when its health bar fades. |
 | Assume full HP | Off | Show 100% when neither a live nor a remembered reading is available. |
 
-The three display options work independently. Reopen the menu after changing a setting. Other plugins that colour the menu still apply their changes. Disable Monster Menu HP if you want the original text colours.
+Reopen the menu after changing settings. Fading temporarily replaces other plugins' text colours on dimmed rows. Hover over a dimmed row to see the usual Attack highlight.
 
 ![Menu with both estimated HP and percentage enabled](docs/numbers.png)
 
@@ -42,4 +48,4 @@ The bar updates on game ticks while the menu stays open. The server reports heal
 
 Use JDK 21. On Windows double-click **Start Menu Health Bars.cmd**, or run `./gradlew run` from the project directory on macOS or Linux. This starts a separate RuneLite development client with the plugin included. It leaves the normal launcher installation alone. The raw plugin JAR requires a RuneLite host.
 
-Run `gradlew.bat clean check jar` on Windows or `./gradlew clean check jar` elsewhere. The tests use the RuneLite event bus, icon manager and sprite conversion with a simulated game client. They also render all seven visible setting combinations in `build/screens/`.
+Run `gradlew.bat clean check jar` on Windows or `./gradlew clean check jar` elsewhere. The tests use the RuneLite event bus, icon manager and sprite conversion with a simulated game client. They also render the seven bar and number combinations, pulse frames and compact menu previews in `build/screens/`.

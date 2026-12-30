@@ -5,12 +5,15 @@ import java.util.Collections;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.IndexedObjectSet;
+import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.Point;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
+import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
@@ -58,6 +61,16 @@ public class MenuHealthBarsTest
         when(entry.getType()).thenReturn(MenuAction.NPC_SECOND_OPTION);
         when(entry.getOption()).thenReturn("<col=ffffff>Attack</col>");
         when(entry.getTarget()).thenReturn(TARGET);
+        doAnswer(call ->
+        {
+            doReturn(call.<String>getArgument(0)).when(entry).getOption();
+            return entry;
+        }).when(entry).setOption(anyString());
+        doAnswer(call ->
+        {
+            doReturn(call.<String>getArgument(0)).when(entry).getTarget();
+            return entry;
+        }).when(entry).setTarget(anyString());
         return entry;
     }
 
@@ -67,6 +80,39 @@ public class MenuHealthBarsTest
         event.setMenuEntries(entries);
         plugin.onMenuOpened(event);
         assertArrayEquals(entries, event.getMenuEntries());
+    }
+
+    @Test
+    public void hideLevelKeepsNameTagsAndIconsAndSkipsOtherActions()
+    {
+        when(config.hideCombatLevel()).thenReturn(true);
+        MenuEntry plain = attack(10, 8), tagged = attack(20, 8), unchanged = attack(15, 8);
+        when(tagged.getTarget()).thenReturn("<img=5><col=123abc>Imp</col> <col=ff00>(level-2)</col><img=9>");
+        when(unchanged.getTarget()).thenReturn("Guard (level-2) (East)");
+        MenuEntry player = attack(10, 8), talk = attack(10, 8);
+        when(player.getType()).thenReturn(MenuAction.PLAYER_SECOND_OPTION);
+        when(talk.getOption()).thenReturn("Talk-to");
+        open(plain, tagged, unchanged, player, talk);
+        verify(plain).setTarget("<col=ffff00>Greater Nechryael<img=100>");
+        verify(tagged).setTarget("<img=5><col=123abc>Imp</col><img=9><img=101>");
+        verify(unchanged).setTarget("Guard (level-2) (East)<img=102>");
+        verify(player, never()).setTarget(anyString());
+        verify(talk, never()).setTarget(anyString());
+    }
+
+    @Test
+    public void hideLevelWorksOnAllAttackRowsEvenWithoutSprites()
+    {
+        when(config.showBar()).thenReturn(false);
+        when(config.hideCombatLevel()).thenReturn(true);
+        when(config.stacksOnly()).thenReturn(true);
+        MenuEntry solo = attack(10, 1), a = attack(10, 8), b = attack(20, 8);
+        when(b.getTarget()).thenReturn("Imp (level-2)");
+        open(solo, a, b);
+        verify(solo).setTarget("<col=ffff00>Greater Nechryael");
+        verify(a).setTarget("<col=ffff00>Greater Nechryael");
+        verify(b).setTarget("Imp");
+        verifyNoInteractions(icons);
     }
 
     @Test
@@ -195,6 +241,8 @@ public class MenuHealthBarsTest
         assertFalse(defaults.showPercent());
         assertFalse(defaults.stacksOnly());
         assertFalse(defaults.pulseHighest());
+        assertFalse(defaults.fadeLower());
+        assertFalse(defaults.hideCombatLevel());
         assertTrue(defaults.rememberHp());
         assertFalse(defaults.assumeFull());
     }
@@ -350,6 +398,146 @@ public class MenuHealthBarsTest
     {
         int rgb = latest(slot).getRGB(6, 4);
         assertEquals(highlighted, ((rgb >> 8) & 255) > 100);
+    }
+
+    @Test
+    public void fadeRestoresOriginalTagsWhenLeaderChangesWithoutSprites()
+    {
+        when(config.showBar()).thenReturn(false);
+        when(config.fadeLower()).thenReturn(true);
+        when(config.hideCombatLevel()).thenReturn(true);
+        MenuEntry low = monster(8, 1, 205), high = monster(24, 1, 205);
+        when(low.getTarget()).thenReturn("<img=5><col=123abc>Imp</col> (level-2)");
+        open(low, high);
+        verify(low).setOption(matches("<col=[a-f0-9]{6}>Attack</col>"));
+        verify(low).setTarget(matches("<col=[a-f0-9]{6}><img=5>Imp</col>"));
+        verify(high, never()).setOption(anyString());
+        when(high.getNpc().getHealthRatio()).thenReturn(2);
+        plugin.onGameTick(new GameTick());
+        verify(low).setOption("<col=ffffff>Attack</col>");
+        verify(low).setTarget("<img=5><col=123abc>Imp</col>");
+        verify(high).setOption(matches("<col=[a-f0-9]{6}>Attack</col>"));
+        verifyNoInteractions(icons);
+    }
+
+    @Test
+    public void fadingPreservesHoverInScrolledMenu()
+    {
+        when(config.fadeLower()).thenReturn(true);
+        MenuEntry low = monster(8, 1, 205), high = monster(24, 1, 205);
+        when(low.getOption()).thenReturn("Attack");
+        Menu menu = mock(Menu.class);
+        when(client.getMenu()).thenReturn(menu);
+        when(menu.getMenuWidth()).thenReturn(220);
+        when(menu.getMenuHeight()).thenReturn(37);
+        when(client.getMenuScroll()).thenReturn(1);
+        when(client.getMouseCanvasPosition()).thenReturn(new Point(42, 30), new Point(42, 5));
+        open(low, high);
+        verify(low).setTarget(matches("<col=[a-f0-9]{6}>Greater Nechryael \\(level-200\\)</col><img=100>"));
+        plugin.onClientTick(new ClientTick());
+        verify(low).setOption("Attack");
+        plugin.onClientTick(new ClientTick());
+        verify(low, times(2)).setOption(matches("<col=[a-f0-9]{6}>Attack</col>"));
+    }
+
+    @Test
+    public void fadeFollowsRemainingHpWithoutPulsing()
+    {
+        when(config.fadeLower()).thenReturn(true);
+        MenuEntry large = monster(23, 1, 205), small = monster(30, 2, 60);
+        open(large, small);
+        checkPulse(0, false);
+        assertEquals(0xff15bb26, latest(0).getRGB(8, 4));
+        int faded = latest(1).getRGB(8, 4);
+        assertEquals(255, faded >>> 24);
+        assertTrue(((faded >> 8) & 255) < 0xbb);
+        when(large.getNpc().getHealthRatio()).thenReturn(2);
+        plugin.onGameTick(new GameTick());
+        assertEquals(faded, latest(0).getRGB(8, 4));
+        assertEquals(0xff15bb26, latest(1).getRGB(8, 4));
+        plugin.onNpcDespawned(new NpcDespawned(small.getNpc()));
+        assertEquals(0xff15bb26, latest(0).getRGB(8, 4));
+    }
+
+    @Test
+    public void fadeAndPulseShareTiedLeaders()
+    {
+        when(config.fadeLower()).thenReturn(true);
+        when(config.pulseHighest()).thenReturn(true);
+        open(monster(23, 1, 205), monster(23, 1, 205), monster(7, 1, 205), monster(30, 2, null));
+        checkPulse(0, true);
+        checkPulse(1, true);
+        assertNotEquals(0xff15bb26, latest(2).getRGB(8, 4));
+        assertNotEquals(0xffb22a20, latest(2).getRGB(55, 4));
+        assertEquals(latest(2).getRGB(8, 4), latest(3).getRGB(8, 4));
+        open(monster(23, 1, 205), monster(23, 1, 205));
+        assertEquals(0xff15bb26, latest(0).getRGB(8, 4));
+        assertEquals(0xff15bb26, latest(1).getRGB(8, 4));
+    }
+
+    @Test
+    public void fadeLeavesNoLeaderWhenAllUnknownAndRestoresAfterLosingLastReading()
+    {
+        when(config.fadeLower()).thenReturn(true);
+        MenuEntry known = monster(8, 1, 205), unknown = monster(-1, 1, 205);
+        open(known, unknown);
+        verify(unknown).setOption(matches("<col=[a-f0-9]{6}>Attack</col>"));
+        when(known.getNpc().getHealthRatio()).thenReturn(-1);
+        plugin.onGameTick(new GameTick());
+        verify(unknown).setOption("<col=ffffff>Attack</col>");
+        verify(known, never()).setOption(anyString());
+    }
+
+    @Test
+    public void rankChangesPreserveLabelsEditedByAnotherPlugin()
+    {
+        when(config.fadeLower()).thenReturn(true);
+        MenuEntry low = monster(10, 1, 205), high = monster(24, 1, 205);
+        open(low, high);
+        low.setOption("<col=00ffff>Attack</col>");
+        low.setTarget("<col=00ffff>Marked<img=100>");
+        when(high.getNpc().getHealthRatio()).thenReturn(1);
+        plugin.onGameTick(new GameTick());
+        assertEquals("<col=00ffff>Attack</col>", low.getOption());
+        assertEquals("<col=00ffff>Marked<img=100>", low.getTarget());
+        assertEquals(0xff15bb26, latest(0).getRGB(8, 4));
+    }
+
+    @Test
+    public void damageWithoutRankChangesDoesNotOverwriteMenuEdits()
+    {
+        when(config.fadeLower()).thenReturn(true);
+        MenuEntry low = monster(10, 1, 205), high = monster(24, 1, 205);
+        open(low, high);
+        when(low.getNpc().getHealthRatio()).thenReturn(8);
+        plugin.onGameTick(new GameTick());
+        verify(low, times(1)).setTarget(anyString());
+        verify(low, times(1)).setOption(anyString());
+        verify(icons, times(2)).updateChatIcon(eq(0), any());
+    }
+
+    @Test
+    public void fadeDimsNumbersInTextOnlyMode()
+    {
+        when(config.showBar()).thenReturn(false);
+        when(config.showPercent()).thenReturn(true);
+        when(config.fadeLower()).thenReturn(true);
+        open(monster(15, 1, 205), monster(15, 2, 60));
+        BufferedImage leader = latest(0), lower = latest(1);
+        int digits = 0;
+        for (int y = 0; y < leader.getHeight(); y++)
+        {
+            for (int x = 0; x < leader.getWidth(); x++)
+            {
+                if (leader.getRGB(x, y) == 0xffffffff)
+                {
+                    digits++;
+                    assertNotEquals(0xffffffff, lower.getRGB(x, y));
+                    assertEquals(255, lower.getRGB(x, y) >>> 24);
+                }
+            }
+        }
+        assertTrue(digits > 0);
     }
 
     @Test

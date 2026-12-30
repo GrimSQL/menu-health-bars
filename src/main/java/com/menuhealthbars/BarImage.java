@@ -10,6 +10,12 @@ import net.runelite.client.ui.FontManager;
 
 final class BarImage
 {
+    static final int NORMAL = -1;
+    static final int FADED = -2;
+    // Indexed sprites have binary transparency. Use opaque, muted colours.
+    private static final Color FADED_GREEN = new Color(0x397337);
+    private static final Color FADED_RED = new Color(0x803e32);
+    private static final Color FADED_TEXT = new Color(0xc5bfb4);
     private static final Color BORDER = new Color(0x100e0b);
     private static final Color GREEN = new Color(0x15bb26);
     private static final Color RED = new Color(0xb22a20);
@@ -53,13 +59,14 @@ final class BarImage
 
     static BufferedImage draw(int ratio, int scale, boolean bar, String label, boolean both)
     {
-        return draw(ratio, scale, bar, label, both, -1);
+        return draw(ratio, scale, bar, label, both, NORMAL);
     }
 
     static BufferedImage draw(int ratio, int scale, boolean bar, String label, boolean both, int pulse)
     {
         BufferedImage image = blank(both);
         int width = image.getWidth() - GAP;
+        boolean faded = pulse == FADED;
         Color accent = pulse < 0 ? null : new Color(40 + pulse * 8, 175 + pulse * 8, 54 + pulse * 9);
         Graphics2D g = image.createGraphics();
         try
@@ -75,9 +82,10 @@ final class BarImage
                 }
                 g.setColor(accent == null ? BORDER : accent);
                 g.fillRect(GAP, top, width, h);
-                g.setColor(RED);
+                g.setColor(faded ? FADED_RED : RED);
                 g.fillRect(GAP + 1, top + 1, width - 2, h - 2);
-                g.setColor(accent == null ? GREEN : new Color(20 + pulse * 4, 195 + pulse * 6, 40 + pulse * 5));
+                Color fill = faded ? FADED_GREEN : GREEN;
+                g.setColor(accent == null ? fill : new Color(20 + pulse * 4, 195 + pulse * 6, 40 + pulse * 5));
                 g.fillRect(GAP + 1, top + 1, filled, h - 2);
             }
             if (!label.isEmpty())
@@ -93,7 +101,8 @@ final class BarImage
                 g.drawString(label, x + 1, y + 1);
                 g.drawString(label, x - 1, y);
                 g.drawString(label, x, y - 1);
-                g.setColor(!bar && accent != null ? accent : Color.WHITE);
+                Color text = faded ? FADED_TEXT : Color.WHITE;
+                g.setColor(!bar && accent != null ? accent : text);
                 g.drawString(label, x, y);
             }
         }

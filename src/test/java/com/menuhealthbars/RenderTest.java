@@ -44,21 +44,26 @@ public class RenderTest
         assertTrue(dir.isDirectory() || dir.mkdirs());
         for (int mode = 1; mode < 8; mode++)
         {
-            BufferedImage image = menu((mode & 1) != 0, (mode & 2) != 0, (mode & 4) != 0, -1);
+            BufferedImage image = menu((mode & 1) != 0, (mode & 2) != 0, (mode & 4) != 0, -1, false, false);
             ImageIO.write(image, "png", new File(dir, "menu-" + mode + ".png"));
         }
         for (int i = 0; i < 28; i++)
         {
             int shade = MenuHealthBarsPlugin.shade(i * 50_000_000L);
-            ImageIO.write(menu(true, false, false, shade), "png", new File(dir, String.format("pulse-%02d.png", i)));
+            ImageIO.write(menu(true, false, false, shade, false, false), "png",
+                new File(dir, String.format("pulse-%02d.png", i)));
         }
+        ImageIO.write(menu(true, false, false, -1, true, true), "png", new File(dir, "compact.png"));
+        ImageIO.write(menu(true, true, true, 10, true, false), "png", new File(dir, "fade-pulse.png"));
+        ImageIO.write(menu(false, true, true, -1, true, true), "png", new File(dir, "fade-text.png"));
     }
 
     // Synthetic menu for comparing the actual sprites at native row spacing.
-    private static BufferedImage menu(boolean bar, boolean hp, boolean percent, int pulse)
+    private static BufferedImage menu(boolean bar, boolean hp, boolean percent, int pulse, boolean fade, boolean hide)
     {
         int[] values = {23, 10, 28, 2, 17, 7};
-        BufferedImage image = new BufferedImage(364, 19 + 15 * (values.length + 3) + 3, BufferedImage.TYPE_INT_RGB);
+        int width = hide ? (hp && percent ? 260 : 238) : 364;
+        BufferedImage image = new BufferedImage(width, 19 + 15 * (values.length + 3) + 3, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try
         {
@@ -73,11 +78,18 @@ public class RenderTest
             int y = 31;
             for (int value : values)
             {
-                int x = line(g, "Attack ", 4, y, Color.WHITE);
-                x = line(g, "Greater Nechryael ", x, y, Color.YELLOW);
-                x = line(g, "(level-200)", x, y, Color.RED);
+                boolean dim = fade && value != 28;
+                Color action = dim ? tagColor(MenuText.FADED_ACTION) : Color.WHITE;
+                Color name = dim ? tagColor(MenuText.FADED_TARGET) : Color.YELLOW;
+                int x = line(g, "Attack ", 4, y, action);
+                x = line(g, "Greater Nechryael", x, y, name);
+                if (!hide)
+                {
+                    x = line(g, " (level-200)", x, y, dim ? name : Color.RED);
+                }
                 String label = BarImage.label(value, 30, hp ? 205 : null, percent);
-                BufferedImage sprite = BarImage.draw(value, 30, bar, label, hp && percent, value == 28 ? pulse : -1);
+                int shade = dim ? BarImage.FADED : value == 28 ? pulse : BarImage.NORMAL;
+                BufferedImage sprite = BarImage.draw(value, 30, bar, label, hp && percent, shade);
                 assertTrue(x + sprite.getWidth() < image.getWidth() - 2);
                 g.drawImage(sprite, x, y - sprite.getHeight(), null);
                 y += 15;
@@ -92,6 +104,11 @@ public class RenderTest
         {
             g.dispose();
         }
+    }
+
+    private static Color tagColor(String tag)
+    {
+        return new Color(Integer.parseInt(tag.substring(5, tag.length() - 1), 16));
     }
 
     private static int line(Graphics2D g, String text, int x, int y, Color color)

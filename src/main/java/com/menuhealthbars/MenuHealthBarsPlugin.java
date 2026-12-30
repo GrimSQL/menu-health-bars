@@ -11,9 +11,11 @@ import java.util.Set;
 import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.NPC;
+import net.runelite.api.Point;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
@@ -55,6 +57,9 @@ public class MenuHealthBarsPlugin extends Plugin
     private long openedAt;
     private int pulse;
     private boolean pulsing;
+    private boolean pulseHighest;
+    private boolean fadeLower;
+    private boolean fading;
 
     @Provides
     MenuHealthBarsConfig provideConfig(ConfigManager manager)
@@ -71,8 +76,14 @@ public class MenuHealthBarsPlugin extends Plugin
     private void reset()
     {
         history.clear();
+        clearRows();
+    }
+
+    private void clearRows()
+    {
         rows.clear();
         pulsing = false;
+        fading = false;
     }
 
     @Subscribe
@@ -108,56 +119,58 @@ public class MenuHealthBarsPlugin extends Plugin
     @Subscribe(priority = -1)
     public void onMenuOpened(MenuOpened event)
     {
-        rows.clear();
-        pulsing = false;
+        clearRows();
         pulse = 10;
         openedAt = System.nanoTime();
-        if (!config.showBar() && !config.showHp() && !config.showPercent())
+        fadeLower = config.fadeLower();
+        boolean hideLevel = config.hideCombatLevel();
+        boolean showSprite = config.showBar() || config.showHp() || config.showPercent();
+        pulseHighest = showSprite && config.pulseHighest();
+        if (!showSprite && !fadeLower && !hideLevel)
         {
             return;
         }
 
-        List<MenuEntry> attacks = new ArrayList<>();
+        MenuEntry[] entries = event.getMenuEntries();
         Map<WorldPoint, Set<NPC>> tiles = new HashMap<>();
-        boolean stacksOnly = config.stacksOnly();
-        for (MenuEntry entry : event.getMenuEntries())
+        boolean stacksOnly = (showSprite || fadeLower) && config.stacksOnly();
+        if (stacksOnly)
         {
-            if (!NPC_ACTIONS.contains(entry.getType()) || !"Attack".equalsIgnoreCase(Text.removeTags(entry.getOption())))
+            for (MenuEntry entry : entries)
             {
-                continue;
-            }
-            NPC npc = entry.getNpc();
-            if (npc != null)
-            {
-                attacks.add(entry);
-                if (stacksOnly)
+                if (isAttack(entry))
                 {
+                    NPC npc = entry.getNpc();
                     tiles.computeIfAbsent(npc.getWorldLocation(), k -> new HashSet<>()).add(npc);
                 }
             }
         }
 
-        for (MenuEntry entry : attacks)
+        for (int i = 0; i < entries.length; i++)
         {
-            NPC npc = entry.getNpc();
-            if (stacksOnly && tiles.get(npc.getWorldLocation()).size() < 2)
+            MenuEntry entry = entries[i];
+            if (!isAttack(entry))
             {
                 continue;
             }
-            if (rows.size() == slots.size())
+            String target = hideLevel ? MenuText.hideLevel(entry.getTarget()) : entry.getTarget();
+            if ((!showSprite && !fadeLower) || (stacksOnly && tiles.get(entry.getNpc().getWorldLocation()).size() < 2))
             {
-                slots.add(icons.reserveChatIcon());
-            }
-            Row row = new Row(npc, slots.get(rows.size()));
-            int index = icons.chatIconIndex(row.slot);
-            if (index < 0)
-            {
+                if (!target.equals(entry.getTarget()))
+                {
+                    entry.setTarget(target);
+                }
                 continue;
             }
-            rows.add(row);
-            entry.setTarget(entry.getTarget() + "<img=" + index + ">");
+            rows.add(new Row(entry, entries.length - 1 - i, target, showSprite));
         }
         refreshRows();
+    }
+
+    private static boolean isAttack(MenuEntry entry)
+    {
+        return NPC_ACTIONS.contains(entry.getType()) && entry.getNpc() != null
+            && "Attack".equalsIgnoreCase(Text.removeTags(entry.getOption()));
     }
 
     @Subscribe
@@ -184,8 +197,7 @@ public class MenuHealthBarsPlugin extends Plugin
         }
         if (!client.isMenuOpen())
         {
-            rows.clear();
-            pulsing = false;
+            clearRows();
             return;
         }
         refreshRows();
@@ -204,21 +216,47 @@ public class MenuHealthBarsPlugin extends Plugin
                 lowest = Math.min(lowest, row.estimate);
             }
         }
-        pulsing = highest > lowest;
+        pulsing = pulseHighest && highest > lowest;
+        fading = false;
         for (Row row : rows)
         {
             row.leader = pulsing && row.estimate == highest;
-            row.paint(row.leader ? pulse : -1);
+            boolean dim = fadeLower && row.estimate < highest;
+            fading |= dim;
+            row.style(dim);
+            row.paint(dim ? BarImage.FADED : row.leader ? pulse : BarImage.NORMAL);
         }
     }
 
     @Subscribe
     public void onClientTick(ClientTick event)
     {
+        if (fading && client.isMenuOpen())
+        {
+            int hovered = hoveredRow();
+            for (Row row : rows)
+            {
+                row.dimAction(row.faded && row.position != hovered);
+            }
+        }
         if (pulsing)
         {
             animate(System.nanoTime() - openedAt);
         }
+    }
+
+    // Let the client apply its own hover colour to Attack under the pointer.
+    private int hoveredRow()
+    {
+        Point mouse = client.getMouseCanvasPosition();
+        Menu menu = client.getMenu();
+        int x = mouse.getX() - menu.getMenuX();
+        int y = mouse.getY() - menu.getMenuY();
+        if (x < 0 || x >= menu.getMenuWidth() || y < 19 || y >= menu.getMenuHeight())
+        {
+            return -1;
+        }
+        return (y - 19) / 15 + client.getMenuScroll();
     }
 
     // A slow cosine wave with discrete shades limits native sprite conversions.
@@ -231,8 +269,7 @@ public class MenuHealthBarsPlugin extends Plugin
     {
         if (!client.isMenuOpen())
         {
-            rows.clear();
-            pulsing = false;
+            clearRows();
             return;
         }
         int next = shade(elapsed);
@@ -259,7 +296,10 @@ public class MenuHealthBarsPlugin extends Plugin
             {
                 return false;
             }
-            icons.updateChatIcon(row.slot, BarImage.blank(row.both));
+            if (row.slot >= 0)
+            {
+                icons.updateChatIcon(row.slot, BarImage.blank(row.both));
+            }
             return true;
         });
         if (removed && client.isMenuOpen())
@@ -270,15 +310,24 @@ public class MenuHealthBarsPlugin extends Plugin
 
     private final class Row
     {
+        private final MenuEntry entry;
+        private final int position;
+        private final String option;
+        private final String target;
+        private final String icon;
         private final NPC npc;
         private final int slot;
         private final boolean bar = config.showBar();
         private final boolean hp = config.showHp();
         private final boolean percent = config.showPercent();
         private final boolean both = hp && percent;
-        private final boolean compare = config.pulseHighest();
+        private final boolean compare = pulseHighest || fadeLower;
         private final boolean assumeFull = config.assumeFull();
         private boolean leader;
+        private String lastTarget;
+        private String lastOption;
+        private boolean faded;
+        private boolean actionDimmed;
         private int estimate;
         private Integer maximum;
         private int paintedShade = Integer.MIN_VALUE;
@@ -286,10 +335,49 @@ public class MenuHealthBarsPlugin extends Plugin
         private int lastScale;
         private int lastId;
 
-        private Row(NPC npc, int slot)
+        private Row(MenuEntry entry, int position, String target, boolean showSprite)
         {
-            this.npc = npc;
-            this.slot = slot;
+            this.entry = entry;
+            this.position = position;
+            this.option = entry.getOption();
+            this.lastOption = option;
+            this.target = target;
+            this.npc = entry.getNpc();
+            if (showSprite && rows.size() == slots.size())
+            {
+                slots.add(icons.reserveChatIcon());
+            }
+            int candidate = showSprite ? slots.get(rows.size()) : -1;
+            int index = showSprite ? icons.chatIconIndex(candidate) : -1;
+            this.slot = index >= 0 ? candidate : -1;
+            this.icon = index >= 0 ? "<img=" + index + ">" : "";
+        }
+
+        private void style(boolean dim)
+        {
+            if (lastTarget != null && faded == dim)
+            {
+                return;
+            }
+            faded = dim;
+            dimAction(dim);
+            // Leave later edits from other plugins alone, even if the leader changes.
+            if (lastTarget == null || lastTarget.equals(entry.getTarget()))
+            {
+                String text = dim ? MenuText.fade(target, MenuText.FADED_TARGET) : target;
+                lastTarget = text + icon;
+                entry.setTarget(lastTarget);
+            }
+        }
+
+        private void dimAction(boolean dim)
+        {
+            if (actionDimmed != dim && lastOption.equals(entry.getOption()))
+            {
+                actionDimmed = dim;
+                lastOption = dim ? MenuText.fade(option, MenuText.FADED_ACTION) : option;
+                entry.setOption(lastOption);
+            }
         }
 
         private void readHealth()
@@ -336,6 +424,10 @@ public class MenuHealthBarsPlugin extends Plugin
                 return;
             }
             paintedShade = shade;
+            if (slot < 0)
+            {
+                return;
+            }
             // Reserve the same width when health is unknown. A later hit can reveal it.
             if (lastScale <= 0 || lastRatio < 0 || lastRatio > lastScale)
             {
